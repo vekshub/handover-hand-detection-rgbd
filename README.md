@@ -24,11 +24,19 @@ Contains the single entry-point ROS 2 node `run_detection.py`. It subscribes to 
 
 ## ROS 2 Topics
 
+### Subscribed
+
 | Topic | Type | Description |
 |---|---|---|
 | `/oak/rgb/image_raw` | `sensor_msgs/Image` | RGB camera stream used for inference |
 | `/oak/stereo/image_raw` | `sensor_msgs/Image` | 16-bit depth map in mm |
 | `/oak/rgb/camera_info` | `sensor_msgs/CameraInfo` | Camera intrinsics (fx, fy, cx, cy) |
+
+### Published
+
+| Topic | Type | Description |
+|---|---|---|
+| `/hand_detection/bounding_box_3d` | `vision_msgs/BoundingBox3DArray` | Smoothed 3D bounding box around the detected hand, published at 10 Hz in the `oak_rgb_camera_optical_frame`. Contains one box when a hand is detected, empty array otherwise. |
 
 ---
 
@@ -76,3 +84,14 @@ All tunable parameters are defined at the top of `run_detection.py`.
 | `BBOX_COLOUR` | `(0, 0, 255)` | Wireframe colour in BGR. Default is red. |
 | `BBOX_EXCLUDE` | `{0}` | Set of landmark indices excluded from the bounding box calculation. Index 0 is the wrist, excluded because it sits at the edge of the frame and often gets noisy depth readings. |
 | `BBOX_MIN_PTS` | `8` | Minimum number of valid 3D landmarks required before a bounding box is drawn. Prevents a box from being drawn when tracking is unreliable. |
+| `BBOX_MAX_Z_EXTENT` | `0.12` | Maximum depth thickness of the box in metres (12 cm). If depth noise stretches the box further than this, it is clamped and centred on the median hand depth. |
+| `BBOX_MIN_Z_EXTENT` | `0.05` | Minimum depth thickness of the box in metres (5 cm). Prevents the box from collapsing flat when the hand is perfectly parallel to the camera. |
+| `BBOX_Z_OUTLIER_M` | `0.15` | After all landmarks are back-projected to 3D, any point whose Z deviates more than this from the cloud median is discarded. This is the primary defence against rogue landmarks that slipped through the local depth filter and landed on the background. |
+
+### Publisher
+
+| Parameter | Default | Description |
+|---|---|---|
+| `SMOOTH_BUFFER_SIZE` | `6` | Number of recent frames to average when computing the published bounding box. At ~30 Hz input this equals ~0.2 seconds of smoothing, giving the robot a stable target. |
+| `PUBLISH_HZ` | `10` | Rate at which the smoothed bounding box is published. |
+| `BBOX_FRAME_ID` | `oak_rgb_camera_optical_frame` | TF frame the published bounding box coordinates are expressed in. |

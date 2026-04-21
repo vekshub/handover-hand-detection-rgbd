@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 import mediapipe as mp
 from pathlib import Path
+from collections import deque
 
 import rclpy
 from rclpy.node import Node
@@ -16,6 +17,8 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import Image, CameraInfo
 from cv_bridge import CvBridge
 from mediapipe.tasks.python import vision
+from vision_msgs.msg import BoundingBox3D, BoundingBox3DArray
+from geometry_msgs.msg import Pose, Point, Quaternion, Vector3
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = str(PROJECT_ROOT / "models" / "hand_landmarker.task")
@@ -41,6 +44,14 @@ BBOX_PAD_M = 0.005 # padding around the bounding box in meters
 BBOX_COLOUR = (0, 0, 255) # bounding box color (BGR)
 BBOX_EXCLUDE = {0} # landmarks to exclude from bounding box (0 = wrist)
 BBOX_MIN_PTS = 8 # minimum number of valid 3D points required to draw a bounding box
+BBOX_MAX_Z_EXTENT = 0.12 # maximum depth size of the box (12cm) to avoid blow-up
+BBOX_MIN_Z_EXTENT = 0.05 # minimum depth size of the box (5cm) to avoid flattening
+BBOX_Z_OUTLIER_M = 0.15  # reject any landmark whose Z deviates more than this from the cloud median
+
+# Publisher params
+SMOOTH_BUFFER_SIZE = 6  # number of frames to average (at ~30Hz, 6 = ~0.2s of smoothing)
+PUBLISH_HZ = 10         # rate at which the smoothed bbox is published
+BBOX_FRAME_ID = "oak_rgb_camera_optical_frame"
 
 # MediaPipe hand landmarks indexes from the docs 
 CONN = frozenset({
@@ -83,6 +94,9 @@ class HandNode(Node):
         self._landmarks = []
         self._world_landmarks = []
 
+        # rolling buffer of (centre, size) tuples for bbox smoothing
+        self._bbox_buffer = deque(maxlen=SMOOTH_BUFFER_SIZE)
+
         # -- QoS: match the OAK-D ROS driver (RELIABLE, keep-last 1) ----
         sensor_qos = QoSProfile(
             reliability=ReliabilityPolicy.RELIABLE,
@@ -97,18 +111,21 @@ class HandNode(Node):
         self.create_subscription(
             CameraInfo, "/oak/rgb/camera_info", self._info_cb, 10)
 
+        self._bbox_pub = self.create_publisher(
+            BoundingBox3DArray, "/hand_detection/bounding_box_3d", 10)
+
         # -- MediaPipe hand landmarker (LIVE_STREAM) ---------------------
         options = HandLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=MODEL_PATH),
             running_mode=VisionRunningMode.LIVE_STREAM,
             result_callback=self._mp_callback,
-            num_hands=2,
+            num_hands=1,
         )
         self._landmarker = HandLandmarker.create_from_options(options)
         self._frame_ts = 0             # strictly increasing timestamp for MP
 
-        # -- Timer drives the display loop at ~30 Hz --------------------
         self.create_timer(1.0 / 30.0, self._update)
+        self.create_timer(1.0 / PUBLISH_HZ, self._publish_bbox)
 
         self.get_logger().info("HandNode ready - waiting for camera topics...")
 
@@ -212,15 +229,62 @@ class HandNode(Node):
 
         arr = np.array(pts)
 
+        # Reject 3D points whose Z is far from the cloud median.
+        # This catches landmarks that slipped through the local depth filter
+        # but landed on background pixels with completely wrong depth values.
+        cloud_med_z = np.median(arr[:, 2])
+        arr = arr[np.abs(arr[:, 2] - cloud_med_z) < BBOX_Z_OUTLIER_M]
+
         if len(arr) < BBOX_MIN_PTS:
             return None
 
         mn = arr.min(axis=0) - BBOX_PAD_M
         mx = arr.max(axis=0) + BBOX_PAD_M
 
+        z_extent = mx[2] - mn[2]
+        med_z = np.median(arr[:, 2])
+
+        if z_extent > BBOX_MAX_Z_EXTENT:
+            half_z = BBOX_MAX_Z_EXTENT / 2.0
+            mn[2] = med_z - half_z
+            mx[2] = med_z + half_z
+        elif z_extent < BBOX_MIN_Z_EXTENT:
+            half_z = BBOX_MIN_Z_EXTENT / 2.0
+            mn[2] = med_z - half_z
+            mx[2] = med_z + half_z
+
+        centre = (mn + mx) / 2.0
+        size   = mx - mn
+        with self._lock:
+            self._bbox_buffer.append((centre.copy(), size.copy()))
+
         return {'min': tuple(mn), 'max': tuple(mx),
                 'centre': tuple((mn + mx) / 2),
                 'size': tuple(mx - mn)}
+
+    def _publish_bbox(self):
+        arr_msg = BoundingBox3DArray()
+        arr_msg.header.stamp = self.get_clock().now().to_msg()
+        arr_msg.header.frame_id = BBOX_FRAME_ID
+
+        with self._lock:
+            buffer = list(self._bbox_buffer)
+
+        if buffer:
+            centres = np.array([c for c, _ in buffer])
+            sizes   = np.array([s for _, s in buffer])
+            avg_c = centres.mean(axis=0)
+            avg_s = sizes.mean(axis=0)
+
+            box = BoundingBox3D()
+            box.center = Pose(
+                position=Point(x=float(avg_c[0]), y=float(avg_c[1]), z=float(avg_c[2])),
+                orientation=Quaternion(x=0.0, y=0.0, z=0.0, w=1.0)
+            )
+            box.size = Vector3(x=float(avg_s[0]), y=float(avg_s[1]), z=float(avg_s[2]))
+            arr_msg.boxes.append(box)
+
+        self._bbox_pub.publish(arr_msg)
 
     def _draw_3d_bbox(self, frame, bbox):
         x0, y0, z0 = bbox['min']
