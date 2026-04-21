@@ -8,6 +8,7 @@ import threading
 import cv2
 import numpy as np
 import mediapipe as mp
+from pathlib import Path
 
 import rclpy
 from rclpy.node import Node
@@ -16,7 +17,8 @@ from sensor_msgs.msg import Image, CameraInfo
 from cv_bridge import CvBridge
 from mediapipe.tasks.python import vision
 
-MODEL_PATH = "hand_landmarker.task"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MODEL_PATH = str(PROJECT_ROOT / "models" / "hand_landmarker.task")
 
 TIP_IDS = [4, 8, 12, 16, 20]
 TIP_NAMES = ["thumb", "index", "middle", "ring", "pinky"]
@@ -37,9 +39,8 @@ DEPTH_OUTLIER_MM = 50 # depth outlier threshold in millimeters
 # 3D Bounding box params
 BBOX_PAD_M = 0.005 # padding around the bounding box in meters
 BBOX_COLOUR = (0, 0, 255) # bounding box color (BGR)
-BBOX_EXCLUDE = {} # landmarks to exclude from bounding box
+BBOX_EXCLUDE = {0} # landmarks to exclude from bounding box (0 = wrist)
 BBOX_MIN_PTS = 8 # minimum number of valid 3D points required to draw a bounding box
-BBOX_MAX_Z_EXTENT = 0.12 # max Z-extent (m) of the box - clamp to avoid perspective blow-up
 
 # MediaPipe hand landmarks indexes from the docs 
 CONN = frozenset({
@@ -194,11 +195,6 @@ class HandNode(Node):
         return (u, v)
 
     def _compute_hand_aabb(self, hand, depth_map, w, h):
-        # find wrist depth as an anchor to discard crazy outliers
-        wrist_lm = hand[0]
-        wu, wv = int(wrist_lm.x * w), int(wrist_lm.y * h)
-        wrist_Z = self._get_depth_mm(depth_map, wu, wv)
-
         pts = []
         for idx, lm in enumerate(hand):
             if idx in BBOX_EXCLUDE:
@@ -207,11 +203,6 @@ class HandNode(Node):
             Z_mm = self._get_depth_mm(depth_map, px, py)
             if np.isnan(Z_mm):
                 continue
-            
-            # wrist-anchored sanity check
-            if not np.isnan(wrist_Z) and abs(Z_mm - wrist_Z) > 400:
-                continue
-
             X, Y, Z = self._pixel_to_3d(px, py, Z_mm)
             if not np.isnan(Z):
                 pts.append((X, Y, Z))
@@ -220,23 +211,12 @@ class HandNode(Node):
             return None
 
         arr = np.array(pts)
+
+        if len(arr) < BBOX_MIN_PTS:
+            return None
+
         mn = arr.min(axis=0) - BBOX_PAD_M
         mx = arr.max(axis=0) + BBOX_PAD_M
-
-        # Re-introduce Z-clamping to fix distorted/flattened depths
-        z_extent = mx[2] - mn[2]
-        med_z = np.median(arr[:, 2])
-        
-        if z_extent > BBOX_MAX_Z_EXTENT:
-            # Clamp if depth noise makes the box blow up too far
-            half_z = BBOX_MAX_Z_EXTENT / 2.0
-            mn[2] = med_z - half_z
-            mx[2] = med_z + half_z
-        elif z_extent < 0.05:
-            # Force a minimum thickness (5cm) so it doesn't get completely flattened out
-            half_z = 0.05 / 2.0
-            mn[2] = med_z - half_z
-            mx[2] = med_z + half_z
 
         return {'min': tuple(mn), 'max': tuple(mx),
                 'centre': tuple((mn + mx) / 2),
@@ -313,12 +293,6 @@ class HandNode(Node):
                         cv2.line(frame, pts[a], pts[b], (0, 255, 0), 1, cv2.LINE_AA)
 
             # Draw labels and fetch depth for fingertips
-            wrist_lm = hand[0]
-            wrist_u = int(wrist_lm.x * w)
-            wrist_v = int(wrist_lm.y * h)
-            wrist_Z = self._get_depth_mm(depth, wrist_u, wrist_v)
-            MAX_FINGER_OFFSET_MM = 400
-
             for tip_id, name in zip(TIP_IDS, TIP_NAMES):
                 if tip_id >= len(hand):
                     continue
@@ -326,10 +300,6 @@ class HandNode(Node):
                 px, py = int(lm.x * w), int(lm.y * h)
 
                 Z_mm = self._get_depth_mm(depth, px, py)
-
-                if not np.isnan(wrist_Z) and not np.isnan(Z_mm):
-                    if abs(Z_mm - wrist_Z) > MAX_FINGER_OFFSET_MM:
-                        Z_mm = np.nan
 
                 X, Y, Z = self._pixel_to_3d(px, py, Z_mm)
 
