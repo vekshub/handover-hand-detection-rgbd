@@ -14,3 +14,6 @@ snapshot_*.png
 .vscode/
 .idea/
 .DS_Store
+
+# Lokalne bilješke (ne idu na GitHub)
+held_object/*.md
