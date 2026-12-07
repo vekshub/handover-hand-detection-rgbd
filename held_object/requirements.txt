@@ -1,0 +1,31 @@
+# ICRA 2026 Held-Object Segmentation — requirements (webcam / CPU setup)
+#
+#   python3 -m venv venv && source venv/bin/activate
+#   pip install -r requirements.txt
+#
+# Torch se instalira u CPU verziji (bez ~2 GB CUDA paketa).
+# Za GPU makni liniju --extra-index-url i instaliraj torch po https://pytorch.org
+
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Core computer vision
+opencv-python>=4.8.0
+numpy>=1.24.0
+
+# Deep learning (CPU)
+torch>=2.0.0
+torchvision>=0.15.0
+timm  # potreban za MobileSAM TinyViT encoder
+
+# Hand detection
+mediapipe>=0.10.0
+
+# MobileSAM — class-agnostic segmentation (nije na PyPI)
+mobile_sam @ git+https://github.com/ChaoningZhang/MobileSAM.git
+
+# RealSense kamera — OPCIONALNO, samo za --camera realsense:
+# pip install pyrealsense2
+
+# ROS 2 (ako koristiš node — opcionalno)
+# sudo apt install ros-<distro>-desktop
+# rclpy, sensor_msgs, geometry_msgs, vision_msgs, cv_bridge

@@ -9,7 +9,9 @@ ROS 2 node that detects hands in real time using a **Luxonis OAK-D** camera, map
 ```
 handover-hand-detection-rgbd/
 ├── models/
-│   └── hand_landmarker.task     # MediaPipe hand landmark model (downloaded separately)
+│   ├── hand_landmarker.task     # MediaPipe hand landmark model (downloaded separately)
+│   └── mobile_sam.pt            # MobileSAM weights (not in git, see held_object/QUICKSTART.md)
+├── held_object/                 # Held-object segmentation (MediaPipe + MobileSAM)
 └── scripts/
     └── run_detection.py         
 ```
@@ -19,6 +21,9 @@ Contains the MediaPipe hand landmarker model file for detecting 21 hand landmark
 
 ### `scripts/`
 Contains the single entry-point ROS 2 node `run_detection.py`. It subscribes to the OAK-D camera topics, runs MediaPipe inference on the RGB stream, back-projects each hand landmark to 3D using the depth map and camera intrinsics, and renders the result in an OpenCV window.
+
+### `held_object/`
+Standalone held-object segmentation test: MediaPipe hand landmarks are used as point prompts for MobileSAM to segment the hand and the object it holds. Runs on CPU with a laptop webcam (default) or a RealSense camera (`--camera realsense`). See [`held_object/QUICKSTART.md`](held_object/QUICKSTART.md).
 
 ---
 

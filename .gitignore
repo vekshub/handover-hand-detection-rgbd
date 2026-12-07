@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Velike težine modela (skidaju se po held_object/QUICKSTART.md)
+models/*.pt
+
+# Debug output
+snapshot_*.png
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
