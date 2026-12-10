@@ -4,7 +4,7 @@ __pycache__/
 venv/
 .venv/
 
-# Velike težine modela (skidaju se po held_object/QUICKSTART.md)
+# Velike težine modela (mobile_sam.pt se skida zasebno, vidi held_object/requirements.txt)
 models/*.pt
 
 # Debug output

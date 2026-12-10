@@ -1,18 +1,22 @@
-# ICRA 2026 Held-Object Segmentation — requirements (webcam / CPU setup)
+# ICRA 2026 Held-Object Segmentation — requirements
 #
+# Iz roota repoa:
 #   python3 -m venv venv && source venv/bin/activate
-#   pip install -r requirements.txt
 #
-# Torch se instalira u CPU verziji (bez ~2 GB CUDA paketa).
-# Za GPU makni liniju --extra-index-url i instaliraj torch po https://pytorch.org
-
---extra-index-url https://download.pytorch.org/whl/cpu
+#   GPU računalo (Linux + NVIDIA): torch s PyPI-ja dolazi s CUDA-om
+#     pip install -r held_object/requirements.txt
+#
+#   Laptop bez GPU-a: CPU torch, bez ~2 GB CUDA paketa
+#     pip install -r held_object/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+#
+# Model mobile_sam.pt nije u gitu:
+#   wget https://raw.githubusercontent.com/ChaoningZhang/MobileSAM/master/weights/mobile_sam.pt -O models/mobile_sam.pt
 
 # Core computer vision
 opencv-python>=4.8.0
 numpy>=1.24.0
 
-# Deep learning (CPU)
+# Deep learning
 torch>=2.0.0
 torchvision>=0.15.0
 timm  # potreban za MobileSAM TinyViT encoder

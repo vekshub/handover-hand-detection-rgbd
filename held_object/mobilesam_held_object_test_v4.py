@@ -12,6 +12,13 @@ Usage:
   python3 mobilesam_held_object_test_v4.py                      # laptop webcam (default)
   python3 mobilesam_held_object_test_v4.py --camera webcam --cam-index 1
   python3 mobilesam_held_object_test_v4.py --camera realsense   # RealSense D455
+  python3 mobilesam_held_object_test_v4.py --device cpu         # force CPU
+Device defaults to CUDA when available (then SAM runs on every frame).
+
+Models (repo-root models/ folder):
+  hand_landmarker.task  - included in the repo
+  mobile_sam.pt         - not in git, download with:
+    wget https://raw.githubusercontent.com/ChaoningZhang/MobileSAM/master/weights/mobile_sam.pt -O models/mobile_sam.pt
 """
 import argparse
 import os
@@ -29,10 +36,13 @@ REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 MODELS_DIR = os.path.join(REPO_ROOT, "models")  # shared models/ at repo root
 HAND_MODEL_PATH = os.path.join(MODELS_DIR, "hand_landmarker.task")
 MOBILE_SAM_CKPT = os.path.join(MODELS_DIR, "mobile_sam.pt")
+MOBILE_SAM_URL = ("https://raw.githubusercontent.com/ChaoningZhang/MobileSAM/"
+                  "master/weights/mobile_sam.pt")
 
 # --------- Tunables ---------
 RGB_W, RGB_H, RGB_FPS = 640, 480, 30
-SEG_EVERY_N_FRAMES = 3
+SEG_EVERY_N_FRAMES_CPU = 3   # SAM is ~1 s/frame on CPU, so skip frames
+SEG_EVERY_N_FRAMES_GPU = 1   # on GPU, segment every frame
 NUM_THREADS = 8
 
 MASK_COLOR = (255, 0, 255)
@@ -193,7 +203,21 @@ def parse_args():
     ap.add_argument("--sam-ckpt", default=MOBILE_SAM_CKPT)
     ap.add_argument("--mirror", action="store_true",
                     help="flip webcam image horizontally (selfie view)")
+    ap.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto",
+                    help="where MobileSAM runs (default: cuda if available)")
+    ap.add_argument("--seg-every", type=int, default=None,
+                    help="run SAM every N frames (default: 1 on GPU, "
+                         f"{SEG_EVERY_N_FRAMES_CPU} on CPU)")
     return ap.parse_args()
+
+
+def resolve_device(choice):
+    if choice == "auto":
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    if choice == "cuda" and not torch.cuda.is_available():
+        raise SystemExit("--device cuda requested, but torch.cuda.is_available() "
+                         "is False (CPU-only torch build or NVIDIA driver problem).")
+    return choice
 
 
 def select_mask(masks, scores, pos_pts, neg_pts):
@@ -212,10 +236,19 @@ def select_mask(masks, scores, pos_pts, neg_pts):
 
 def main():
     args = parse_args()
-    for path in (args.hand_model, args.sam_ckpt):
-        if not os.path.isfile(path):
-            raise SystemExit(f"Model not found: {path}\n"
-                             f"Download it into {MODELS_DIR} (see QUICKSTART.md).")
+    if not os.path.isfile(args.hand_model):
+        raise SystemExit(f"Model not found: {args.hand_model}\n"
+                         f"It should be in the repo under models/.")
+    if not os.path.isfile(args.sam_ckpt):
+        raise SystemExit(f"Model not found: {args.sam_ckpt}\n"
+                         f"Download it with:\n"
+                         f"  wget {MOBILE_SAM_URL} -O {args.sam_ckpt}")
+
+    device = resolve_device(args.device)
+    seg_every = args.seg_every or (
+        SEG_EVERY_N_FRAMES_GPU if device == "cuda" else SEG_EVERY_N_FRAMES_CPU)
+    gpu_name = f" ({torch.cuda.get_device_name(0)})" if device == "cuda" else ""
+    print(f"Device: {device}{gpu_name}, SAM every {seg_every} frame(s)")
 
     options = vision.HandLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=args.hand_model),
@@ -227,7 +260,7 @@ def main():
     torch.set_num_threads(NUM_THREADS)
     print("Loading MobileSAM...")
     sam = sam_model_registry["vit_t"](checkpoint=args.sam_ckpt)
-    sam.to("cpu").eval()
+    sam.to(device).eval()
     predictor = SamPredictor(sam)
     print("Ready.")
 
@@ -261,7 +294,7 @@ def main():
             result = landmarker.detect(mp_img)
             hand_present = bool(result.hand_landmarks)
 
-            if hand_present and frame_idx % SEG_EVERY_N_FRAMES == 0:
+            if hand_present and frame_idx % seg_every == 0:
                 lms = result.hand_landmarks[0]
                 hand_pts = hand_landmarks_to_px(lms, w, h)
                 bbox, ft_centroid, hand_size = build_bbox(lms, w, h)
